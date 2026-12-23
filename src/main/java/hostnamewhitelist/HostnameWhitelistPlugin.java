@@ -8,7 +8,6 @@ import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyReloadEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
 import com.velocitypowered.api.plugin.Plugin;
-import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import org.slf4j.Logger;
@@ -18,7 +17,7 @@ import java.nio.file.Path;
 @Plugin(
         id = "hostname-whitelist",
         name = "Hostname Whitelist",
-        version = "2.0.0",
+        version = BuildConstants.VERSION,
         authors = {"uwu.org.ua"},
         description = "Whitelist hostnames for connecting to the server"
 )
@@ -26,30 +25,22 @@ public class HostnameWhitelistPlugin {
 
     private final ProxyServer server;
     private final Logger logger;
-    private final Path dataDirectory;
-    private final PluginContainer container;
-
-    private PluginConfig config;
-    private KnownPlayersManager knownPlayersManager;
-    private DiscordWebhook discordWebhook;
+    private final PluginConfig config;
+    private final KnownPlayersManager knownPlayersManager;
+    private final DiscordWebhook discordWebhook;
 
     @Inject
-    public HostnameWhitelistPlugin(
-            ProxyServer server,
-            Logger logger,
-            @DataDirectory Path dataDirectory,
-            PluginContainer container
-    ) {
+    public HostnameWhitelistPlugin(ProxyServer server, Logger logger, @DataDirectory Path dataDirectory) {
         this.server = server;
         this.logger = logger;
-        this.dataDirectory = dataDirectory;
-        this.container = container;
+        this.config = new PluginConfig(dataDirectory, logger);
+        this.knownPlayersManager = new KnownPlayersManager(dataDirectory, logger);
+        this.discordWebhook = new DiscordWebhook(logger);
     }
 
     @Subscribe
     public void onProxyInitialize(ProxyInitializeEvent event) {
-        loadConfig();
-        initDiscordWebhook();
+        load();
 
         // Register connection listener
         server.getEventManager().register(this, new ConnectionListener(this));
@@ -61,9 +52,8 @@ public class HostnameWhitelistPlugin {
                 .build();
         commandManager.register(commandMeta, new HostnameWhitelistCommand(this));
 
-        logger.info("Hostname Whitelist v{} enabled!", getVersion());
-        logger.info("Loaded {} hostname pattern(s)", config.getHostnames().size());
-        logger.info("Loaded {} known player(s)", knownPlayersManager.getKnownPlayerCount());
+        logger.info("Hostname Whitelist v{} enabled! Loaded {} pattern(s) and {} known player(s)",
+                BuildConstants.VERSION, config.getHostnameCount(), knownPlayersManager.getKnownPlayerCount());
         if (discordWebhook.isEnabled()) {
             logger.info("Discord webhook logging is active");
         }
@@ -72,50 +62,31 @@ public class HostnameWhitelistPlugin {
     @Subscribe
     public void onProxyReload(ProxyReloadEvent event) {
         reload();
-        logger.info("Configuration reloaded via proxy reload event.");
     }
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
-        shutdownDiscordWebhook();
-        if (knownPlayersManager != null) {
-            knownPlayersManager.shutdown();
-        }
+        knownPlayersManager.shutdown();
+        discordWebhook.shutdown();
     }
 
     /**
-     * Reloads configuration, known players, and webhook client.
+     * Reloads configuration, known players, and webhook settings.
+     *
+     * @return true if every file was loaded, false if any kept its previous state
      */
-    public synchronized void reload() {
-        loadConfig();
-        initDiscordWebhook();
-        logger.info("Hostname Whitelist reloaded! Loaded {} pattern(s) and {} known player(s)",
-                config.getHostnames().size(), knownPlayersManager.getKnownPlayerCount());
+    public boolean reload() {
+        boolean success = load();
+        logger.info("Hostname Whitelist reloaded{} Using {} pattern(s) and {} known player(s)",
+                success ? "!" : " with errors.", config.getHostnameCount(), knownPlayersManager.getKnownPlayerCount());
+        return success;
     }
 
-    private void loadConfig() {
-        this.config = new PluginConfig(dataDirectory, logger);
-        this.config.load();
-
-        if (this.knownPlayersManager == null) {
-            this.knownPlayersManager = new KnownPlayersManager(dataDirectory, logger);
-        }
-        this.knownPlayersManager.load();
-    }
-
-    private void initDiscordWebhook() {
-        shutdownDiscordWebhook();
-        this.discordWebhook = new DiscordWebhook(config.getDiscordWebhookUrl(), logger);
-    }
-
-    private void shutdownDiscordWebhook() {
-        if (discordWebhook != null) {
-            discordWebhook.shutdown();
-        }
-    }
-
-    public String getVersion() {
-        return container.getDescription().getVersion().orElse("2.0.0");
+    private synchronized boolean load() {
+        // Non-short-circuit: one broken file must not stop the others from loading
+        boolean success = config.load() & knownPlayersManager.load();
+        discordWebhook.configure(config.getDiscordWebhookUrl(), config.getWebhookCooldownMinutes());
+        return success;
     }
 
     public PluginConfig getConfig() {

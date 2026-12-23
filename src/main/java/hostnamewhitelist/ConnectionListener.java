@@ -3,8 +3,9 @@ package hostnamewhitelist;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.LoginEvent;
 import com.velocitypowered.api.event.proxy.ProxyPingEvent;
+import com.velocitypowered.api.proxy.InboundConnection;
+import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.server.ServerPing;
-import net.kyori.adventure.text.Component;
 
 import java.net.InetSocketAddress;
 
@@ -12,6 +13,8 @@ import java.net.InetSocketAddress;
  * Listens for incoming connections and ping events to enforce the hostname whitelist.
  */
 public class ConnectionListener {
+
+    private static final ServerPing.Version INVALID_VERSION = new ServerPing.Version(0, "");
 
     private final HostnameWhitelistPlugin plugin;
 
@@ -21,58 +24,54 @@ public class ConnectionListener {
 
     @Subscribe(priority = Short.MAX_VALUE)
     public void onLogin(LoginEvent event) {
-        String hostname = event.getPlayer().getVirtualHost()
-                .map(InetSocketAddress::getHostString)
-                .orElse("");
+        Player player = event.getPlayer();
+        PluginConfig config = plugin.getConfig();
+        String hostname = resolveHostname(player);
+        String username = player.getUsername();
+        String playerIp = resolveIpAddress(player.getRemoteAddress());
 
-        InetSocketAddress remoteAddress = event.getPlayer().getRemoteAddress();
-        String playerIp = resolveIpAddress(remoteAddress);
-        String username = event.getPlayer().getUsername();
-
-        if (!plugin.getConfig().isHostnameAllowed(hostname)) {
-            String rawKickMessage = plugin.getConfig().getKickMessage()
-                    .replace("{hostname}", hostname.isEmpty() ? "none" : hostname);
-
-            Component message = MessageUtils.parse(rawKickMessage);
-            event.setResult(LoginEvent.ComponentResult.denied(message));
-
-            plugin.getLogger().info("Denied connection from {} ({}) using hostname: '{}'",
-                    username, playerIp, hostname.isEmpty() ? "<none>" : hostname);
-
-            if (plugin.getConfig().isLogDeniedConnections()) {
-                boolean isKnown = plugin.getKnownPlayersManager().isKnown(username);
-                plugin.getDiscordWebhook().sendDeniedConnection(username, hostname, playerIp, isKnown);
-            }
-        } else {
+        if (config.isHostnameAllowed(hostname)) {
             // Track known player so they aren't doxxed if denied in the future
             plugin.getKnownPlayersManager().addPlayer(username);
 
-            if (plugin.getConfig().isLogAllowedConnections()) {
+            if (config.isLogAllowedConnections()) {
                 plugin.getDiscordWebhook().sendAllowedConnection(username, hostname, playerIp);
             }
+            return;
+        }
+
+        String safeHostname = MessageUtils.sanitize(hostname);
+        event.setResult(LoginEvent.ComponentResult.denied(MessageUtils.parse(
+                config.getKickMessage().replace("{hostname}", safeHostname.isEmpty() ? "none" : safeHostname))));
+
+        plugin.getLogger().info("Denied connection from {} ({}) using hostname: '{}'",
+                MessageUtils.sanitize(username), playerIp, safeHostname.isEmpty() ? "<none>" : safeHostname);
+
+        if (config.isLogDeniedConnections()) {
+            boolean isKnown = plugin.getKnownPlayersManager().isKnown(username);
+            plugin.getDiscordWebhook().sendDeniedConnection(username, hostname, playerIp, isKnown);
         }
     }
 
-    @Subscribe(priority = Short.MIN_VALUE)
+    // Never blocks, so it does not need to be moved off the network thread
+    @Subscribe(priority = Short.MIN_VALUE, async = false)
     public void onProxyPing(ProxyPingEvent event) {
-        String hostname = event.getConnection().getVirtualHost()
-                .map(InetSocketAddress::getHostString)
-                .orElse("");
-
-        if (!plugin.getConfig().isHostnameAllowed(hostname)) {
-            Component motd = MessageUtils.parse(plugin.getConfig().getInvalidMotd());
-
-            ServerPing originalPing = event.getPing();
-            ServerPing updatedPing = originalPing.asBuilder()
-                    .description(motd)
-                    .clearSamplePlayers()
-                    .onlinePlayers(0)
-                    .maximumPlayers(0)
-                    .version(new ServerPing.Version(0, ""))
-                    .build();
-
-            event.setPing(updatedPing);
+        PluginConfig config = plugin.getConfig();
+        if (config.isHostnameAllowed(resolveHostname(event.getConnection()))) {
+            return;
         }
+
+        event.setPing(event.getPing().asBuilder()
+                .description(config.getInvalidMotd())
+                .clearSamplePlayers()
+                .onlinePlayers(0)
+                .maximumPlayers(0)
+                .version(INVALID_VERSION)
+                .build());
+    }
+
+    private static String resolveHostname(InboundConnection connection) {
+        return connection.getVirtualHost().map(InetSocketAddress::getHostString).orElse("");
     }
 
     private static String resolveIpAddress(InetSocketAddress address) {

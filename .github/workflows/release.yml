@@ -1,0 +1,51 @@
+name: Release
+
+# Publishes the version set in build.gradle as a GitHub release, either by pushing a matching tag:
+#   git tag 2.1.0 && git push origin 2.1.0
+# or with the "Run workflow" button, which creates the tag as well.
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build
+        run: ./gradlew build --no-daemon
+
+      - name: Read version from the built plugin
+        id: version
+        run: |
+          version=$(unzip -p build/libs/*.jar velocity-plugin.json | jq -er .version)
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in build.gradle"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$VERSION" "build/libs/hostname-whitelist-$VERSION.jar" \
+            --title "$VERSION" --target "$GITHUB_SHA" --generate-notes

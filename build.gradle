@@ -1,9 +1,10 @@
 plugins {
     id 'java'
+    id 'eclipse'
 }
 
 group = 'hostnamewhitelist'
-version = '2.0.0'
+version = '2.1.0'
 
 repositories {
     mavenCentral()
@@ -24,3 +25,16 @@ java {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+// Generates BuildConstants.java with the version above
+def generateTemplates = tasks.register('generateTemplates', Copy) {
+    def props = [version: project.version]
+    inputs.properties props
+    from 'src/main/templates'
+    into layout.buildDirectory.dir('generated/sources/templates')
+    expand props
+}
+sourceSets.main.java.srcDir generateTemplates.map { it.outputs }
+
+// Also run it when VS Code or Eclipse imports the project
+eclipse.synchronizationTasks generateTemplates

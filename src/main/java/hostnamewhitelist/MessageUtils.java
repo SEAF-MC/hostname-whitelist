@@ -14,6 +14,9 @@ public final class MessageUtils {
 
     private static final Pattern LEGACY_CODE_PATTERN = Pattern.compile("(?i)[&§][0-9a-fk-or#]");
 
+    // Control/format characters plus anything with meaning in MiniMessage, legacy codes or Discord markdown
+    private static final Pattern UNSAFE_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}<>&§`'\"\\\\]");
+
     private static final LegacyComponentSerializer LEGACY_SERIALIZER = LegacyComponentSerializer.builder()
             .character('&')
             .hexColors()
@@ -38,11 +41,22 @@ public final class MessageUtils {
             return Component.empty();
         }
 
-        if (LEGACY_CODE_PATTERN.matcher(message).find()) {
-            String normalized = message.replace('§', '&');
-            return LEGACY_SERIALIZER.deserialize(normalized);
+        try {
+            if (LEGACY_CODE_PATTERN.matcher(message).find()) {
+                return LEGACY_SERIALIZER.deserialize(message.replace('§', '&'));
+            }
+            return MINI_MESSAGE.deserialize(message);
+        } catch (RuntimeException e) {
+            // Never let a malformed message abort the login handler, that would let the player in
+            return Component.text(message);
         }
+    }
 
-        return MINI_MESSAGE.deserialize(message);
+    /**
+     * Makes client-supplied text safe to embed in messages, logs and Discord embeds.
+     * Valid hostnames and usernames are returned unchanged.
+     */
+    static String sanitize(String untrusted) {
+        return UNSAFE_CHARACTERS.matcher(untrusted).replaceAll("?");
     }
 }
