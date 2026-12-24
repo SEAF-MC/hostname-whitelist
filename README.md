@@ -5,8 +5,10 @@ Basically a complete AI rewrite of hostname-whitelist. This, like all my other A
 It's been so long since I forked this that I kinda forgot all of what was changed/added. But here is a list of my best guesses:
  - Everything has been translated to English.
  - The DC embed was altered to be: Username, IP, Location, Hostname.
- - A 10 minute per player cooldown on denied notis.
+ - A per player cooldown on webhook notis. 10 minutes by default, change it with `webhook-cooldown-minutes` in `config.yml` (0 turns it off).
  - Previous correctly connected player names are stored to prevent accidental doxxing.
+ - `hostnames.txt` starts out empty, so nobody can join until you add your own hostname.
+ - A bunch of security and reload fixes.
 
  Note: While this might work with the original config I would recommend deleting it before switching just to be sure.
 
